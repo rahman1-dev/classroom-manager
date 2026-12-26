@@ -175,20 +175,47 @@ async fn create_task(
 }
 
 // GET /api/tasks
+// Admins can view all tasks.
+// Regular users can view their assigned tasks.
 async fn get_tasks(
     State(pool): State<SqlitePool>,
+    headers: HeaderMap,
 ) -> Result<Json<Vec<Task>>, StatusCode> {
 
+    // 1. Authenticate user
+    let user = get_current_user(&headers, &pool).await?;
+
+    // 2. Retrieve relevant tasks
     let rows = sqlx::query(
-        "SELECT id, room_id, table_id, seat_id,
-                title, description, status
-         FROM tasks
-         ORDER BY id"
+        "
+        SELECT id, room_id, table_id, seat_id,
+               title, description, status
+        FROM tasks
+        WHERE
+            ? = 'admin'
+            OR seat_id = ?
+            OR table_id = ?
+            OR (
+                ? IS NOT NULL
+                AND table_id = (
+                    SELECT table_id
+                    FROM seats
+                    WHERE id = ?
+                )
+            )
+        ORDER BY id
+        "
     )
+    .bind(&user.role)
+    .bind(user.seat_id)
+    .bind(user.table_id)
+    .bind(user.seat_id)
+    .bind(user.seat_id)
     .fetch_all(&pool)
     .await
     .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
 
+    // 3. Convert database records into Task objects
     let tasks = rows.iter().map(|row| Task {
         id: row.get("id"),
         room_id: row.get("room_id"),
@@ -201,6 +228,7 @@ async fn get_tasks(
 
     Ok(Json(tasks))
 }
+
 
 // PATCH /api/tasks/:task_id/status
 // Users can update only their assigned tasks.
@@ -292,6 +320,32 @@ async fn update_task_status(
             "You are not allowed to update this task".to_string(),
         ));
     }
+
+    // Step 6: Check subtask completion before completing the task.
+if status == "done" {
+    let incomplete_subtasks: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*)
+         FROM subtasks
+         WHERE task_id = ? AND is_completed = 0"
+    )
+    .bind(task_id)
+    .fetch_one(&pool)
+    .await
+    .map_err(|_| (
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "Failed to check subtasks".to_string(),
+    ))?;
+
+    if incomplete_subtasks > 0 {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            format!(
+                "Complete all {} pending subtasks before marking this task as done.",
+                incomplete_subtasks
+            ),
+        ));
+    }
+}
 
     // Step 6: Update task status
     sqlx::query(

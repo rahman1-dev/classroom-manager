@@ -1,7 +1,7 @@
 use axum::{
     extract::{Path, State},
     http::{HeaderMap, StatusCode},
-    routing::{post, patch, delete},
+    routing::{post, patch},
     Json, Router,
 };
 
@@ -187,23 +187,103 @@ async fn delete_room(
         ));
     }
 
-    let result = sqlx::query(
-        "DELETE FROM rooms WHERE id = ?",
+    let mut tx = pool.begin().await.map_err(|_| (
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "Failed to start deletion".to_string(),
+    ))?;
+
+    // Check whether the room exists.
+    let exists: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM rooms WHERE id = ?"
     )
     .bind(room_id)
-    .execute(&pool)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(|_| (
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "Failed to check class".to_string(),
+    ))?;
+
+    if exists == 0 {
+        return Err((
+            StatusCode::NOT_FOUND,
+            "Class not found".to_string(),
+        ));
+    }
+
+    // Delete subtasks belonging to this room's tasks.
+    sqlx::query(
+        "DELETE FROM subtasks
+         WHERE task_id IN (
+             SELECT id FROM tasks WHERE room_id = ?
+         )"
+    )
+    .bind(room_id)
+    .execute(&mut *tx)
+    .await
+    .map_err(|_| (
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "Failed to delete subtasks".to_string(),
+    ))?;
+
+    // Delete tasks belonging to this room.
+    sqlx::query(
+        "DELETE FROM tasks WHERE room_id = ?"
+    )
+    .bind(room_id)
+    .execute(&mut *tx)
+    .await
+    .map_err(|_| (
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "Failed to delete tasks".to_string(),
+    ))?;
+
+    // Delete seats belonging to this room's tables.
+    // Assigned users will automatically have seat_id set to NULL.
+    sqlx::query(
+        "DELETE FROM seats
+         WHERE table_id IN (
+             SELECT id FROM room_tables WHERE room_id = ?
+         )"
+    )
+    .bind(room_id)
+    .execute(&mut *tx)
+    .await
+    .map_err(|_| (
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "Failed to delete seats".to_string(),
+    ))?;
+
+    // Delete tables belonging to this room.
+    // Assigned users will automatically have table_id set to NULL.
+    sqlx::query(
+        "DELETE FROM room_tables WHERE room_id = ?"
+    )
+    .bind(room_id)
+    .execute(&mut *tx)
+    .await
+    .map_err(|_| (
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "Failed to delete tables".to_string(),
+    ))?;
+
+    // Finally, delete the selected room.
+    sqlx::query(
+        "DELETE FROM rooms WHERE id = ?"
+    )
+    .bind(room_id)
+    .execute(&mut *tx)
     .await
     .map_err(|_| (
         StatusCode::INTERNAL_SERVER_ERROR,
         "Failed to delete class".to_string(),
     ))?;
 
-    if result.rows_affected() == 0 {
-        return Err((
-            StatusCode::NOT_FOUND,
-            "Class not found".to_string(),
-        ));
-    }
+    // Commit all deletion operations.
+    tx.commit().await.map_err(|_| (
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "Failed to complete class deletion".to_string(),
+    ))?;
 
     Ok(StatusCode::NO_CONTENT)
 }

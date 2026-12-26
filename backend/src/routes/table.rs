@@ -100,6 +100,25 @@ async fn create_table(
         name: row.get("name"),
     };
 
+    // Automatically create two seats for every new table.
+for seat_number in 1..=2 {
+    let seat_name = format!("Seat {}", seat_number);
+
+    sqlx::query(
+        "INSERT INTO seats (table_id, name)
+         VALUES (?, ?)
+         ON CONFLICT(table_id, name) DO NOTHING"
+    )
+    .bind(table.id)
+    .bind(seat_name)
+    .execute(&pool)
+    .await
+    .map_err(|_| (
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "Failed to create default seats".to_string(),
+    ))?;
+}
+
     Ok((StatusCode::CREATED, Json(table)))
 }
 

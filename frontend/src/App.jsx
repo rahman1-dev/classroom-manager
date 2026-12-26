@@ -57,6 +57,17 @@ function App() {
   const [classError, setClassError] = useState("");
   const [creatingClass, setCreatingClass] = useState(false);
 
+  // Table Management States
+  const [showTableForm, setShowTableForm] = useState(false);
+  const [tableName, setTableName] = useState("");
+  const [tableError, setTableError] = useState("");
+  const [creatingTable, setCreatingTable] = useState(false);
+  // console.log("DROPDOWN DEBUG:", {
+  //   selectedRoom,
+  //   tables,
+  //   seatsByTable,
+  // });
+
   // EDIT CLASS
   const editClass = async (room) => {
     const name = window.prompt("Enter new class name:", room.name);
@@ -117,6 +128,49 @@ function App() {
     }
   };
 
+  //Create table
+  const createTable = async (e) => {
+    e.preventDefault();
+
+    if (!selectedRoom) {
+      setTableError("Please select a class first.");
+      return;
+    }
+
+    if (!tableName.trim()) {
+      setTableError("Please enter a table name.");
+      return;
+    }
+
+    try {
+      setCreatingTable(true);
+      setTableError("");
+
+      const response = await axios.post(
+        `${API}/api/rooms/${selectedRoom}/tables`,
+        { name: tableName.trim() },
+        { headers },
+      );
+
+      setTables((prev) => [...prev, response.data]);
+
+      setSeatsByTable((prev) => ({
+        ...prev,
+        [response.data.id]: [],
+      }));
+
+      setTableName("");
+      setShowTableForm(false);
+
+      alert("Table created successfully!");
+    } catch (error) {
+      console.error("CREATE TABLE ERROR:", error);
+      setTableError(error.response?.data || "Unable to create table.");
+    } finally {
+      setCreatingTable(false);
+    }
+  };
+
   // DELETE CLASS
   const deleteClass = async (room) => {
     const confirmDelete = window.confirm(
@@ -142,7 +196,7 @@ function App() {
         setSelectedAssignment(null);
       }
 
-      const taskResponse = await axios.get(`${API}/api/tasks`);
+      const taskResponse = await axios.get(`${API}/api/tasks`, { headers });
       setTasks(taskResponse.data);
 
       alert("Class deleted successfully!");
@@ -179,6 +233,10 @@ function App() {
         );
 
         setSeatsByTable(Object.fromEntries(seatResults));
+        // console.log(
+        //   "ALL SEAT DATA:",
+        //   JSON.stringify(Object.fromEntries(seatResults), null, 2),
+        // );
       } catch (err) {
         console.error(err);
         setFloorError("Unable to load classroom tables and seats.");
@@ -186,7 +244,7 @@ function App() {
     }
 
     loadFloorPlan();
-  }, [selectedRoom]);
+  }, [selectedRoom, showTaskForm]);
 
   // Fetch rooms and tasks
   useEffect(() => {
@@ -197,7 +255,7 @@ function App() {
 
         const [roomResponse, taskResponse] = await Promise.all([
           axios.get(`${API}/api/rooms`),
-          axios.get(`${API}/api/tasks`),
+          axios.get(`${API}/api/tasks`, { headers }),
         ]);
 
         setRooms(roomResponse.data);
@@ -257,7 +315,7 @@ function App() {
 
       await axios.post(`${API}/api/tasks`, payload, { headers });
 
-      const response = await axios.get(`${API}/api/tasks`);
+      const response = await axios.get(`${API}/api/tasks`, { headers });
       setTasks(response.data);
 
       setTaskTitle("");
@@ -426,6 +484,18 @@ function App() {
         >
           <Map size={19} />
           Floor Plan
+        </button>
+
+        <button
+          className="primary-btn"
+          onClick={() => {
+            setTableError("");
+            setTableName("");
+            setShowTableForm(true);
+          }}
+        >
+          <Plus size={18} />
+          Add Table
         </button>
 
         <button
@@ -602,6 +672,7 @@ function App() {
                     moveTask={moveTask}
                     deleteTask={deleteTask}
                     getAssignment={getAssignment}
+                    editTask={editTask}
                   />
                 </>
               )}
@@ -869,6 +940,40 @@ function App() {
         </div>
       )}
 
+      {/* CREATE TABLE MODAL */}
+      {showTableForm && (
+        <div className="modal-overlay">
+          <div className="task-modal">
+            <h2>Add Table</h2>
+
+            <form onSubmit={createTable}>
+              <label htmlFor="table-name">Table Name</label>
+
+              <input
+                id="table-name"
+                type="text"
+                placeholder="Enter table name"
+                value={tableName}
+                onChange={(e) => setTableName(e.target.value)}
+                required
+              />
+
+              {tableError && <p className="error-message">{tableError}</p>}
+
+              <div className="modal-actions">
+                <button type="button" onClick={() => setShowTableForm(false)}>
+                  Cancel
+                </button>
+
+                <button type="submit" disabled={creatingTable}>
+                  {creatingTable ? "Creating..." : "Create Table"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
       {/* CREATE TASK MODAL */}
       {showTaskForm && (
         <div
@@ -911,6 +1016,28 @@ function App() {
                 rows={4}
               />
 
+              <label htmlFor="task-room">Select Room</label>
+
+              <select
+                id="task-room"
+                value={selectedRoom}
+                onChange={(event) => {
+                  setSelectedRoom(event.target.value);
+                  setSelectedTable("");
+                  setSelectedSeat("");
+                  setTaskError("");
+                }}
+                required
+              >
+                <option value="">Choose a room</option>
+
+                {rooms.map((room) => (
+                  <option key={room.id} value={String(room.id)}>
+                    {room.name}
+                  </option>
+                ))}
+              </select>
+
               <label htmlFor="assignment-type">Assignment Type</label>
 
               <select
@@ -929,18 +1056,58 @@ function App() {
 
               {assignmentType === "table" ? (
                 <>
-                  <label htmlFor="task-table">Select Table</label>
+                  {/* <label htmlFor="task-table">Select Table</label>
 
                   <select
                     id="task-table"
                     value={selectedTable}
-                    onChange={(event) => setSelectedTable(event.target.value)}
+                    onChange={(event) => {
+                      setSelectedTable(event.target.value);
+                      setTaskError("");
+                    }}
                     required
                   >
                     <option value="">Choose a table</option>
 
                     {tables.map((table) => (
-                      <option key={table.id} value={String(table.id)}>
+                      <option key={table.id} value={table.id}>
+                        {`Table: ${table.name}`}
+                      </option>
+                    ))}
+                  </select> */}
+                  <label htmlFor="task-table">Select Table</label>
+
+                  <div style={{ color: "#172033", marginBottom: "10px" }}>
+                    Available Tables: {tables.length}
+                  </div>
+
+                  <select
+                    id="task-table"
+                    value={selectedTable}
+                    onChange={(event) => setSelectedTable(event.target.value)}
+                    style={{
+                      display: "block",
+                      width: "100%",
+                      height: "45px",
+                      color: "#000000",
+                      backgroundColor: "#ffffff",
+                      border: "2px solid #4f46e5",
+                      fontSize: "16px",
+                      opacity: 1,
+                      appearance: "auto",
+                    }}
+                  >
+                    <option value="">Choose a table</option>
+
+                    {tables.map((table) => (
+                      <option
+                        key={table.id}
+                        value={String(table.id)}
+                        style={{
+                          color: "#000000",
+                          backgroundColor: "#ffffff",
+                        }}
+                      >
                         {table.name}
                       </option>
                     ))}
@@ -953,15 +1120,29 @@ function App() {
                   <select
                     id="task-seat"
                     value={selectedSeat}
-                    onChange={(event) => setSelectedSeat(event.target.value)}
+                    onChange={(event) => {
+                      setSelectedSeat(event.target.value);
+                      setTaskError("");
+                    }}
                     required
+                    style={{
+                      display: "block",
+                      width: "100%",
+                      height: "45px",
+                      color: "#000000",
+                      backgroundColor: "#ffffff",
+                      border: "2px solid #4f46e5",
+                      fontSize: "16px",
+                      opacity: 1,
+                      appearance: "auto",
+                    }}
                   >
                     <option value="">Choose a seat</option>
 
-                    {tables.flatMap((table) =>
+                    {tables.map((table) =>
                       (seatsByTable[table.id] || []).map((seat) => (
                         <option key={seat.id} value={String(seat.id)}>
-                          {seat.name} — {table.name}
+                          {table.name} — {seat.name}
                         </option>
                       )),
                     )}
@@ -1022,7 +1203,9 @@ function TaskBoard({ tasks, moveTask, getAssignment, deleteTask, editTask }) {
   // Fetch subtasks for a task
   const loadSubtasks = async (taskId) => {
     try {
-      const response = await axios.get(`${API}/api/tasks/${taskId}/subtasks`);
+      const response = await axios.get(`${API}/api/tasks/${taskId}/subtasks`, {
+        headers,
+      });
 
       setSubtasks((previous) => ({
         ...previous,

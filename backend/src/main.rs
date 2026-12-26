@@ -8,25 +8,20 @@ use axum::{
     Router,
 };
 
+use sqlx::SqlitePool;
 use tower_http::cors::CorsLayer;
 
 async fn home() -> &'static str {
     "Welcome to ClassRoom Manager API!"
 }
 
-#[tokio::main]
-async fn main() {
-    let pool = db::init_db()
-        .await
-        .expect("Failed to initialize database");
-
-    // CORS configuration
+fn build_app(pool: SqlitePool) -> Router {
     let cors = CorsLayer::new()
         .allow_origin(
-    "http://localhost:5173"
-        .parse::<axum::http::HeaderValue>()
-        .unwrap()
-)
+            "http://localhost:5173"
+                .parse::<axum::http::HeaderValue>()
+                .unwrap()
+        )
         .allow_methods([
             Method::GET,
             Method::POST,
@@ -40,8 +35,7 @@ async fn main() {
             HeaderName::from_static("x-user-id"),
         ]);
 
-    // Application routes
-    let app = Router::new()
+    Router::new()
         .route("/", get(home))
         .merge(routes::room::room_routes())
         .merge(routes::table::table_routes())
@@ -50,7 +44,16 @@ async fn main() {
         .merge(routes::subtask::subtask_routes())
         .merge(routes::auth::auth_routes())
         .layer(cors)
-        .with_state(pool);
+        .with_state(pool)
+}
+
+#[tokio::main]
+async fn main() {
+    let pool = db::init_db()
+        .await
+        .expect("Failed to initialize database");
+
+    let app = build_app(pool);
 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:5000")
         .await
@@ -62,3 +65,7 @@ async fn main() {
         .await
         .unwrap();
 }
+
+
+#[cfg(test)]
+mod tests;
