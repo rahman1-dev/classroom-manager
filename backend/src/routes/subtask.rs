@@ -1,8 +1,8 @@
 use axum::{
+    Json, Router,
     extract::{Path, State},
     http::{HeaderMap, StatusCode},
-    routing::{post, patch},
-    Json, Router,
+    routing::{patch, post},
 };
 
 use serde::{Deserialize, Serialize};
@@ -31,13 +31,9 @@ async fn create_subtask(
     Path(task_id): Path<i64>,
     Json(payload): Json<CreateSubtask>,
 ) -> Result<(StatusCode, Json<Subtask>), (StatusCode, String)> {
-
     let user = get_current_user(&headers, &pool)
         .await
-        .map_err(|status| (
-            status,
-            "Authentication required".to_string(),
-        ))?;
+        .map_err(|status| (status, "Authentication required".to_string()))?;
 
     if user.role != "admin" {
         return Err((
@@ -55,37 +51,63 @@ async fn create_subtask(
         ));
     }
 
+    // Check whether the parent task exists and is already completed.
+    let parent_task = sqlx::query("SELECT status FROM tasks WHERE id = ?")
+        .bind(task_id)
+        .fetch_optional(&pool)
+        .await
+        .map_err(|_| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to check parent task".to_string(),
+            )
+        })?;
+
+    let Some(parent_task) = parent_task else {
+        return Err((StatusCode::NOT_FOUND, "Parent task not found".to_string()));
+    };
+
+    let parent_status: String = parent_task.get("status");
+
+    if parent_status == "done" {
+        return Err((
+            StatusCode::CONFLICT,
+            "Cannot add subtasks to a completed task".to_string(),
+        ));
+    }
+
     let result = sqlx::query(
         "INSERT INTO subtasks (task_id, title)
-         SELECT id, ? FROM tasks WHERE id = ?"
+         SELECT id, ? FROM tasks WHERE id = ?",
     )
     .bind(title)
     .bind(task_id)
     .execute(&pool)
     .await
-    .map_err(|_| (
-        StatusCode::INTERNAL_SERVER_ERROR,
-        "Failed to create subtask".to_string(),
-    ))?;
+    .map_err(|_| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to create subtask".to_string(),
+        )
+    })?;
 
     if result.rows_affected() == 0 {
-        return Err((
-            StatusCode::NOT_FOUND,
-            "Parent task not found".to_string(),
-        ));
+        return Err((StatusCode::NOT_FOUND, "Parent task not found".to_string()));
     }
 
     let row = sqlx::query(
         "SELECT id, task_id, title, is_completed
-         FROM subtasks WHERE id = ?"
+         FROM subtasks WHERE id = ?",
     )
     .bind(result.last_insert_rowid())
     .fetch_one(&pool)
     .await
-    .map_err(|_| (
-        StatusCode::INTERNAL_SERVER_ERROR,
-        "Failed to retrieve subtask".to_string(),
-    ))?;
+    .map_err(|_| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to retrieve subtask".to_string(),
+        )
+    })?;
 
     let subtask = Subtask {
         id: row.get("id"),
@@ -102,22 +124,24 @@ async fn get_subtasks(
     State(pool): State<SqlitePool>,
     Path(task_id): Path<i64>,
 ) -> Result<Json<Vec<Subtask>>, StatusCode> {
-
     let rows = sqlx::query(
         "SELECT id, task_id, title, is_completed
-         FROM subtasks WHERE task_id = ? ORDER BY id"
+         FROM subtasks WHERE task_id = ? ORDER BY id",
     )
     .bind(task_id)
     .fetch_all(&pool)
     .await
     .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
 
-    let subtasks = rows.iter().map(|row| Subtask {
-        id: row.get("id"),
-        task_id: row.get("task_id"),
-        title: row.get("title"),
-        is_completed: row.get::<i64, _>("is_completed") == 1,
-    }).collect();
+    let subtasks = rows
+        .iter()
+        .map(|row| Subtask {
+            id: row.get("id"),
+            task_id: row.get("task_id"),
+            title: row.get("title"),
+            is_completed: row.get::<i64, _>("is_completed") == 1,
+        })
+        .collect();
 
     Ok(Json(subtasks))
 }
@@ -129,21 +153,14 @@ async fn complete_subtask(
     headers: HeaderMap,
     Path(subtask_id): Path<i64>,
 ) -> Result<Json<Subtask>, (StatusCode, String)> {
-
     // Step 1: Authenticate user
     let user = get_current_user(&headers, &pool)
         .await
-        .map_err(|status| (
-            status,
-            "Authentication required".to_string(),
-        ))?;
+        .map_err(|status| (status, "Authentication required".to_string()))?;
 
     // Step 2: Validate subtask ID
     if subtask_id <= 0 {
-        return Err((
-            StatusCode::BAD_REQUEST,
-            "Invalid subtask ID".to_string(),
-        ));
+        return Err((StatusCode::BAD_REQUEST, "Invalid subtask ID".to_string()));
     }
 
     // Step 3: Check subtask assignment permission
@@ -161,7 +178,7 @@ async fn complete_subtask(
                  FROM seats
                  WHERE id = ?
              )
-         )"
+         )",
     )
     .bind(subtask_id)
     .bind(&user.role)
@@ -170,16 +187,49 @@ async fn complete_subtask(
     .bind(user.seat_id)
     .fetch_optional(&pool)
     .await
-    .map_err(|_| (
-        StatusCode::INTERNAL_SERVER_ERROR,
-        "Permission check failed".to_string(),
-    ))?
+    .map_err(|_| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Permission check failed".to_string(),
+        )
+    })?
     .is_some();
 
     if !has_permission {
         return Err((
             StatusCode::FORBIDDEN,
             "You are not allowed to update this subtask".to_string(),
+        ));
+    }
+
+    // Prevent reopening a completed subtask when its parent is Done.
+    let current_state = sqlx::query(
+        "SELECT tasks.status, subtasks.is_completed
+     FROM subtasks
+     JOIN tasks ON subtasks.task_id = tasks.id
+     WHERE subtasks.id = ?",
+    )
+    .bind(subtask_id)
+    .fetch_optional(&pool)
+    .await
+    .map_err(|_| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to check completion status".to_string(),
+        )
+    })?;
+
+    let Some(state) = current_state else {
+        return Err((StatusCode::NOT_FOUND, "Subtask not found".to_string()));
+    };
+
+    let parent_status: String = state.get("status");
+    let is_completed: i64 = state.get("is_completed");
+
+    if parent_status == "done" && is_completed == 1 {
+        return Err((
+            StatusCode::CONFLICT,
+            "Cannot reopen a subtask when its parent task is completed".to_string(),
         ));
     }
 
@@ -190,36 +240,37 @@ async fn complete_subtask(
              WHEN is_completed = 1 THEN 0
              ELSE 1
          END
-         WHERE id = ?"
+         WHERE id = ?",
     )
     .bind(subtask_id)
     .execute(&pool)
     .await
-    .map_err(|_| (
-        StatusCode::INTERNAL_SERVER_ERROR,
-        "Failed to update subtask".to_string(),
-    ))?;
+    .map_err(|_| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to update subtask".to_string(),
+        )
+    })?;
 
     if result.rows_affected() == 0 {
-        return Err((
-            StatusCode::NOT_FOUND,
-            "Subtask not found".to_string(),
-        ));
+        return Err((StatusCode::NOT_FOUND, "Subtask not found".to_string()));
     }
 
     // Step 5: Retrieve updated subtask
     let row = sqlx::query(
         "SELECT id, task_id, title, is_completed
          FROM subtasks
-         WHERE id = ?"
+         WHERE id = ?",
     )
     .bind(subtask_id)
     .fetch_one(&pool)
     .await
-    .map_err(|_| (
-        StatusCode::INTERNAL_SERVER_ERROR,
-        "Failed to retrieve subtask".to_string(),
-    ))?;
+    .map_err(|_| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to retrieve subtask".to_string(),
+        )
+    })?;
 
     let subtask = Subtask {
         id: row.get("id"),

@@ -1,8 +1,8 @@
 use axum::{
+    Json, Router,
     extract::State,
     http::{HeaderMap, StatusCode},
     routing::get,
-    Json, Router,
 };
 
 use serde::Serialize;
@@ -24,7 +24,6 @@ async fn get_me(
     State(pool): State<SqlitePool>,
     headers: HeaderMap,
 ) -> Result<Json<UserResponse>, StatusCode> {
-
     let user = get_current_user(&headers, &pool).await?;
 
     Ok(Json(UserResponse {
@@ -37,6 +36,5 @@ async fn get_me(
 }
 
 pub fn auth_routes() -> Router<SqlitePool> {
-    Router::new()
-        .route("/api/me", get(get_me))
+    Router::new().route("/api/me", get(get_me))
 }

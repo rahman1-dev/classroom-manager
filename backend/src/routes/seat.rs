@@ -1,8 +1,8 @@
 use axum::{
+    Json, Router,
     extract::{Path, State},
     http::{HeaderMap, StatusCode},
     routing::post,
-    Json, Router,
 };
 
 use serde::{Deserialize, Serialize};
@@ -30,14 +30,10 @@ async fn create_seat(
     Path(table_id): Path<i64>,
     Json(payload): Json<CreateSeat>,
 ) -> Result<(StatusCode, Json<Seat>), (StatusCode, String)> {
-
     // Step 1: Authenticate user
     let user = get_current_user(&headers, &pool)
         .await
-        .map_err(|status| (
-            status,
-            "Authentication required".to_string(),
-        ))?;
+        .map_err(|status| (status, "Authentication required".to_string()))?;
 
     // Step 2: Check admin permission
     if user.role != "admin" {
@@ -61,16 +57,18 @@ async fn create_seat(
     let result = sqlx::query(
         "INSERT INTO seats (table_id, name)
          SELECT id, ? FROM room_tables WHERE id = ?
-         ON CONFLICT(table_id, name) DO NOTHING"
+         ON CONFLICT(table_id, name) DO NOTHING",
     )
     .bind(name)
     .bind(table_id)
     .execute(&pool)
     .await
-    .map_err(|_| (
-        StatusCode::INTERNAL_SERVER_ERROR,
-        "Failed to create seat".to_string(),
-    ))?;
+    .map_err(|_| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to create seat".to_string(),
+        )
+    })?;
 
     // Step 5: Check insertion result
     if result.rows_affected() == 0 {
@@ -83,16 +81,18 @@ async fn create_seat(
     // Step 6: Retrieve created seat
     let row = sqlx::query(
         "SELECT id, table_id, name FROM seats
-         WHERE table_id = ? AND name = ?"
+         WHERE table_id = ? AND name = ?",
     )
     .bind(table_id)
     .bind(name)
     .fetch_one(&pool)
     .await
-    .map_err(|_| (
-        StatusCode::INTERNAL_SERVER_ERROR,
-        "Failed to retrieve seat".to_string(),
-    ))?;
+    .map_err(|_| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to retrieve seat".to_string(),
+        )
+    })?;
 
     let seat = Seat {
         id: row.get("id"),
@@ -109,30 +109,31 @@ async fn get_seats(
     State(pool): State<SqlitePool>,
     Path(table_id): Path<i64>,
 ) -> Result<Json<Vec<Seat>>, StatusCode> {
-
     let rows = sqlx::query(
         "SELECT id, table_id, name FROM seats
-         WHERE table_id = ? ORDER BY id"
+         WHERE table_id = ? ORDER BY id",
     )
     .bind(table_id)
     .fetch_all(&pool)
     .await
     .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
 
-    let seats = rows.iter().map(|row| Seat {
-        id: row.get("id"),
-        table_id: row.get("table_id"),
-        name: row.get("name"),
-    }).collect();
+    let seats = rows
+        .iter()
+        .map(|row| Seat {
+            id: row.get("id"),
+            table_id: row.get("table_id"),
+            name: row.get("name"),
+        })
+        .collect();
 
     Ok(Json(seats))
 }
 
 // Register routes
 pub fn seat_routes() -> Router<SqlitePool> {
-    Router::new()
-        .route(
-            "/api/tables/{table_id}/seats",
-            post(create_seat).get(get_seats),
-        )
+    Router::new().route(
+        "/api/tables/{table_id}/seats",
+        post(create_seat).get(get_seats),
+    )
 }

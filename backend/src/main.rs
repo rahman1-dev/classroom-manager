@@ -1,11 +1,11 @@
 mod db;
-mod routes;
 mod middleware;
+mod routes;
 
 use axum::{
-    http::{header, HeaderName, Method},
-    routing::get,
     Router,
+    http::{HeaderName, Method, header},
+    routing::get,
 };
 
 use sqlx::SqlitePool;
@@ -20,7 +20,7 @@ fn build_app(pool: SqlitePool) -> Router {
         .allow_origin(
             "http://localhost:5173"
                 .parse::<axum::http::HeaderValue>()
-                .unwrap()
+                .unwrap(),
         )
         .allow_methods([
             Method::GET,
@@ -49,9 +49,7 @@ fn build_app(pool: SqlitePool) -> Router {
 
 #[tokio::main]
 async fn main() {
-    let pool = db::init_db()
-        .await
-        .expect("Failed to initialize database");
+    let pool = db::init_db().await.expect("Failed to initialize database");
 
     let app = build_app(pool);
 
@@ -61,11 +59,8 @@ async fn main() {
 
     println!("Server running at http://localhost:5000");
 
-    axum::serve(listener, app)
-        .await
-        .unwrap();
+    axum::serve(listener, app).await.unwrap();
 }
-
 
 #[cfg(test)]
 mod tests;

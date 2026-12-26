@@ -1,6 +1,4 @@
-use axum::{
-    http::{HeaderMap, StatusCode},
-};
+use axum::http::{HeaderMap, StatusCode};
 use sqlx::{Row, SqlitePool};
 
 pub struct AuthUser {
@@ -15,7 +13,6 @@ pub async fn get_current_user(
     headers: &HeaderMap,
     pool: &SqlitePool,
 ) -> Result<AuthUser, StatusCode> {
-
     let user_id = headers
         .get("x-user-id")
         .and_then(|value| value.to_str().ok())
@@ -28,7 +25,7 @@ pub async fn get_current_user(
         SELECT id, username, role, table_id, seat_id
         FROM users
         WHERE id = ?
-        "
+        ",
     )
     .bind(user_id)
     .fetch_optional(pool)

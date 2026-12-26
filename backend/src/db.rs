@@ -1,6 +1,6 @@
 use sqlx::{
-    sqlite::{SqliteConnectOptions, SqlitePoolOptions},
     SqlitePool,
+    sqlite::{SqliteConnectOptions, SqlitePoolOptions},
 };
 
 async fn migrate_users_table(pool: &SqlitePool) -> Result<(), sqlx::Error> {
@@ -8,7 +8,7 @@ async fn migrate_users_table(pool: &SqlitePool) -> Result<(), sqlx::Error> {
 
     let schema: Option<String> = sqlx::query_scalar(
         "SELECT sql FROM sqlite_master
-         WHERE type = 'table' AND name = 'users'"
+         WHERE type = 'table' AND name = 'users'",
     )
     .fetch_optional(&mut *connection)
     .await?;
@@ -16,14 +16,14 @@ async fn migrate_users_table(pool: &SqlitePool) -> Result<(), sqlx::Error> {
     // Skip migration if the new constraint already exists.
     let schema = schema.as_deref().unwrap_or("");
 
-let user_constraint = schema
-    .split_once("role = 'user'")
-    .map(|(_, rest)| rest)
-    .unwrap_or("");
+    let user_constraint = schema
+        .split_once("role = 'user'")
+        .map(|(_, rest)| rest)
+        .unwrap_or("");
 
-if user_constraint.contains("(table_id IS NULL AND seat_id IS NULL)") {
-    return Ok(());
-}
+    if user_constraint.contains("(table_id IS NULL AND seat_id IS NULL)") {
+        return Ok(());
+    }
 
     sqlx::query("PRAGMA foreign_keys = OFF")
         .execute(&mut *connection)
@@ -59,7 +59,7 @@ if user_constraint.contains("(table_id IS NULL AND seat_id IS NULL)") {
                 ))
             )
         )
-        "
+        ",
     )
     .execute(&mut *connection)
     .await?;
@@ -68,7 +68,7 @@ if user_constraint.contains("(table_id IS NULL AND seat_id IS NULL)") {
         "INSERT INTO users_new
          (id, username, role, table_id, seat_id, created_at)
          SELECT id, username, role, table_id, seat_id, created_at
-         FROM users"
+         FROM users",
     )
     .execute(&mut *connection)
     .await?;
@@ -96,10 +96,7 @@ pub async fn init_db() -> Result<SqlitePool, sqlx::Error> {
 }
 
 // Reusable database initialization for application and tests
-pub async fn init_db_with_filename(
-    filename: &str,
-) -> Result<SqlitePool, sqlx::Error> {
-
+pub async fn init_db_with_filename(filename: &str) -> Result<SqlitePool, sqlx::Error> {
     let options = SqliteConnectOptions::new()
         .filename(filename)
         .create_if_missing(true)
@@ -120,7 +117,7 @@ pub async fn init_db_with_filename(
             name TEXT NOT NULL UNIQUE,
             created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
         )
-        "
+        ",
     )
     .execute(&pool)
     .await?;
@@ -138,7 +135,7 @@ pub async fn init_db_with_filename(
                 ON DELETE CASCADE,
             UNIQUE(room_id, name)
         )
-        "
+        ",
     )
     .execute(&pool)
     .await?;
@@ -156,7 +153,7 @@ pub async fn init_db_with_filename(
                 ON DELETE CASCADE,
             UNIQUE(table_id, name)
         )
-        "
+        ",
     )
     .execute(&pool)
     .await?;
@@ -194,7 +191,75 @@ pub async fn init_db_with_filename(
 
             CHECK (status IN ('todo', 'in_progress', 'done'))
         )
+        ",
+    )
+    .execute(&pool)
+    .await?;
+
+    // Validate task assignments when inserting tasks.
+    sqlx::query(
         "
+    CREATE TRIGGER IF NOT EXISTS validate_task_assignment_insert
+    BEFORE INSERT ON tasks
+    FOR EACH ROW
+    WHEN
+        (
+            NEW.table_id IS NOT NULL
+            AND NOT EXISTS (
+                SELECT 1 FROM room_tables
+                WHERE id = NEW.table_id
+                AND room_id = NEW.room_id
+            )
+        )
+        OR
+        (
+            NEW.seat_id IS NOT NULL
+            AND NOT EXISTS (
+                SELECT 1
+                FROM seats
+                JOIN room_tables ON seats.table_id = room_tables.id
+                WHERE seats.id = NEW.seat_id
+                AND room_tables.room_id = NEW.room_id
+            )
+        )
+    BEGIN
+        SELECT RAISE(ABORT, 'Task assignment does not belong to the selected room');
+    END;
+    ",
+    )
+    .execute(&pool)
+    .await?;
+
+    // Validate task assignments when updating tasks.
+    sqlx::query(
+        "
+    CREATE TRIGGER IF NOT EXISTS validate_task_assignment_update
+    BEFORE UPDATE OF room_id, table_id, seat_id ON tasks
+    FOR EACH ROW
+    WHEN
+        (
+            NEW.table_id IS NOT NULL
+            AND NOT EXISTS (
+                SELECT 1 FROM room_tables
+                WHERE id = NEW.table_id
+                AND room_id = NEW.room_id
+            )
+        )
+        OR
+        (
+            NEW.seat_id IS NOT NULL
+            AND NOT EXISTS (
+                SELECT 1
+                FROM seats
+                JOIN room_tables ON seats.table_id = room_tables.id
+                WHERE seats.id = NEW.seat_id
+                AND room_tables.room_id = NEW.room_id
+            )
+        )
+    BEGIN
+        SELECT RAISE(ABORT, 'Task assignment does not belong to the selected room');
+    END;
+    ",
     )
     .execute(&pool)
     .await?;
@@ -215,7 +280,7 @@ pub async fn init_db_with_filename(
 
             CHECK (is_completed IN (0, 1))
         )
-        "
+        ",
     )
     .execute(&pool)
     .await?;
@@ -253,30 +318,29 @@ pub async fn init_db_with_filename(
     ))
 )
         )
-        "
+        ",
     )
     .execute(&pool)
     .await?;
 
-   // Migrate existing users table
-migrate_users_table(&pool).await?;
+    // Migrate existing users table
+    migrate_users_table(&pool).await?;
 
-// Insert sample data
-seed_data(&pool).await?;
+    // Insert sample data
+    seed_data(&pool).await?;
 
     Ok(pool)
 }
 
 // Seed sample data
 async fn seed_data(pool: &SqlitePool) -> Result<(), sqlx::Error> {
-
     // Admin user
     sqlx::query(
         "
         INSERT INTO users (username, role)
         VALUES ('admin', 'admin')
         ON CONFLICT(username) DO NOTHING
-        "
+        ",
     )
     .execute(pool)
     .await?;
@@ -287,16 +351,15 @@ async fn seed_data(pool: &SqlitePool) -> Result<(), sqlx::Error> {
         INSERT INTO rooms (name)
         VALUES ('Computer Science Room')
         ON CONFLICT(name) DO NOTHING
-        "
+        ",
     )
     .execute(pool)
     .await?;
 
-    let room_id: i64 = sqlx::query_scalar(
-        "SELECT id FROM rooms WHERE name = 'Computer Science Room'"
-    )
-    .fetch_one(pool)
-    .await?;
+    let room_id: i64 =
+        sqlx::query_scalar("SELECT id FROM rooms WHERE name = 'Computer Science Room'")
+            .fetch_one(pool)
+            .await?;
 
     // Tables
     for table_name in ["Table A", "Table B"] {
@@ -305,7 +368,7 @@ async fn seed_data(pool: &SqlitePool) -> Result<(), sqlx::Error> {
             INSERT INTO room_tables (room_id, name)
             VALUES (?, ?)
             ON CONFLICT(room_id, name) DO NOTHING
-            "
+            ",
         )
         .bind(room_id)
         .bind(table_name)
@@ -315,7 +378,7 @@ async fn seed_data(pool: &SqlitePool) -> Result<(), sqlx::Error> {
 
     let table_a: i64 = sqlx::query_scalar(
         "SELECT id FROM room_tables
-         WHERE room_id = ? AND name = 'Table A'"
+         WHERE room_id = ? AND name = 'Table A'",
     )
     .bind(room_id)
     .fetch_one(pool)
@@ -323,7 +386,7 @@ async fn seed_data(pool: &SqlitePool) -> Result<(), sqlx::Error> {
 
     let table_b: i64 = sqlx::query_scalar(
         "SELECT id FROM room_tables
-         WHERE room_id = ? AND name = 'Table B'"
+         WHERE room_id = ? AND name = 'Table B'",
     )
     .bind(room_id)
     .fetch_one(pool)
@@ -337,7 +400,7 @@ async fn seed_data(pool: &SqlitePool) -> Result<(), sqlx::Error> {
                 INSERT INTO seats (table_id, name)
                 VALUES (?, ?)
                 ON CONFLICT(table_id, name) DO NOTHING
-                "
+                ",
             )
             .bind(table_id)
             .bind(seat_name)
@@ -348,7 +411,7 @@ async fn seed_data(pool: &SqlitePool) -> Result<(), sqlx::Error> {
 
     let seat_a1: i64 = sqlx::query_scalar(
         "SELECT id FROM seats
-         WHERE table_id = ? AND name = 'Seat 1'"
+         WHERE table_id = ? AND name = 'Seat 1'",
     )
     .bind(table_a)
     .fetch_one(pool)
@@ -360,7 +423,7 @@ async fn seed_data(pool: &SqlitePool) -> Result<(), sqlx::Error> {
         INSERT INTO users (username, role, seat_id)
         VALUES ('rahman', 'user', ?)
         ON CONFLICT(username) DO NOTHING
-        "
+        ",
     )
     .bind(seat_a1)
     .execute(pool)
@@ -372,7 +435,7 @@ async fn seed_data(pool: &SqlitePool) -> Result<(), sqlx::Error> {
         INSERT INTO users (username, role, table_id)
         VALUES ('table_user', 'user', ?)
         ON CONFLICT(username) DO NOTHING
-        "
+        ",
     )
     .bind(table_a)
     .execute(pool)
@@ -390,7 +453,7 @@ async fn seed_data(pool: &SqlitePool) -> Result<(), sqlx::Error> {
             AND table_id = ?
             AND title = 'Complete Group Assignment'
         )
-        "
+        ",
     )
     .bind(room_id)
     .bind(table_a)
@@ -411,7 +474,7 @@ async fn seed_data(pool: &SqlitePool) -> Result<(), sqlx::Error> {
             AND seat_id = ?
             AND title = 'Complete Individual Exercise'
         )
-        "
+        ",
     )
     .bind(room_id)
     .bind(seat_a1)
