@@ -18,9 +18,11 @@ import "./App.css";
 
 const API = "";
 
-const headers = {
-  "x-user-id": "1",
-};
+const USERS = [
+  { id: 1, name: "Admin", role: "Administrator" },
+  { id: 2, name: "Rahman", role: "Regular User" },
+  { id: 3, name: "Table User", role: "Regular User" },
+];
 
 const columns = [
   { id: "todo", title: "To Do", icon: Circle },
@@ -30,6 +32,18 @@ const columns = [
 
 function App() {
   const [activeTab, setActiveTab] = useState("dashboard");
+
+  const [currentUser, setCurrentUser] = useState(() => {
+    const savedUserId = Number(localStorage.getItem("classroomManagerUserId"));
+
+    return USERS.find((user) => user.id === savedUserId) || USERS[0];
+  });
+
+  const headers = {
+    "x-user-id": String(currentUser.id),
+  };
+
+  const isAdmin = currentUser.role === "Administrator";
   const [tasks, setTasks] = useState([]);
   const [rooms, setRooms] = useState([]);
   const [tables, setTables] = useState([]);
@@ -246,8 +260,10 @@ function App() {
     loadFloorPlan();
   }, [selectedRoom, showTaskForm]);
 
-  // Fetch rooms and tasks
+  // Fetch rooms and tasks whenever the account changes
   useEffect(() => {
+    let cancelled = false;
+
     async function loadData() {
       try {
         setLoading(true);
@@ -255,27 +271,48 @@ function App() {
 
         const [roomResponse, taskResponse] = await Promise.all([
           axios.get(`${API}/api/rooms`),
-          axios.get(`${API}/api/tasks`, { headers }),
+          axios.get(`${API}/api/tasks`, {
+            headers: {
+              "x-user-id": String(currentUser.id),
+            },
+          }),
         ]);
+
+        if (cancelled) return;
 
         setRooms(roomResponse.data);
         setTasks(taskResponse.data);
 
-        if (roomResponse.data.length > 0) {
-          setSelectedRoom(String(roomResponse.data[0].id));
-        }
+        setSelectedRoom((previousRoom) => {
+          const roomStillExists = roomResponse.data.some(
+            (room) => String(room.id) === previousRoom,
+          );
+
+          if (roomStillExists) return previousRoom;
+
+          return roomResponse.data.length > 0
+            ? String(roomResponse.data[0].id)
+            : "";
+        });
       } catch (err) {
-        console.error(err);
-        setError(
-          "Unable to connect to the backend. Make sure Rust server is running.",
-        );
+        if (cancelled) return;
+
+        console.error("DATA FETCH ERROR:", err);
+
+        setError("Unable to fetch classroom data.");
       } finally {
-        setLoading(false);
+        if (!cancelled) {
+          setLoading(false);
+        }
       }
     }
 
     loadData();
-  }, []);
+
+    return () => {
+      cancelled = true;
+    };
+  }, [currentUser.id]);
 
   // Create a new task
   const createTask = async (e) => {
@@ -469,34 +506,26 @@ function App() {
         </button>
 
         <button
-          className={`nav-item ${
-            activeTab === "floor"
-              ? "Floor Plan"
-              : activeTab === "tasks"
-                ? "Tasks"
-                : activeTab === "team"
-                  ? "Members"
-                  : activeTab === "classes"
-                    ? "Classes"
-                    : "Dashboard"
-          }`}
+          className={`nav-item ${activeTab === "floor" ? "active" : ""}`}
           onClick={() => setActiveTab("floor")}
         >
           <Map size={19} />
           Floor Plan
         </button>
 
-        <button
-          className="primary-btn"
-          onClick={() => {
-            setTableError("");
-            setTableName("");
-            setShowTableForm(true);
-          }}
-        >
-          <Plus size={18} />
-          Add Table
-        </button>
+        {isAdmin && (
+          <button
+            className="primary-btn"
+            onClick={() => {
+              setTableError("");
+              setTableName("");
+              setShowTableForm(true);
+            }}
+          >
+            <Plus size={18} />
+            Add Table
+          </button>
+        )}
 
         <button
           className={`nav-item ${activeTab === "classes" ? "active" : ""}`}
@@ -516,12 +545,38 @@ function App() {
 
         <div className="sidebar-bottom">
           <div className="profile">
-            <div className="avatar">A</div>
+            <div className="avatar">{currentUser.name.charAt(0)}</div>
+
             <div>
-              <strong>Admin</strong>
-              <small>Administrator</small>
+              <strong>{currentUser.name}</strong>
+              <small>{currentUser.role}</small>
             </div>
           </div>
+
+          <select
+            value={currentUser.id}
+            onChange={(e) => {
+              const selectedUser = USERS.find(
+                (user) => user.id === Number(e.target.value),
+              );
+
+              if (selectedUser) {
+                setCurrentUser(selectedUser);
+
+                localStorage.setItem(
+                  "classroomManagerUserId",
+                  String(selectedUser.id),
+                );
+              }
+            }}
+            style={{ width: "100%", marginTop: "12px" }}
+          >
+            {USERS.map((user) => (
+              <option key={user.id} value={user.id}>
+                Switch to {user.name}
+              </option>
+            ))}
+          </select>
         </div>
       </aside>
 
@@ -566,19 +621,24 @@ function App() {
                 <>
                   <div className="page-heading">
                     <div>
-                      <h1>Welcome, Admin 👋</h1>
+                      <h1>Welcome, {currentUser.name} 👋</h1>
                       <p>Here's what's happening in {selectedRoomName}.</p>
                     </div>
 
-                    <button
-                      className="primary-btn"
-                      onClick={() => {
-                        setTaskError("");
-                        setShowTaskForm(true);
-                      }}
-                    >
-                      + Create Task
-                    </button>
+                    {isAdmin && (
+                      <button
+                        className="primary-btn"
+                        onClick={() => {
+                          setShowClassForm(false);
+                          setClassError("");
+                          setTaskError("");
+                          setShowTaskForm(true);
+                        }}
+                        type="button"
+                      >
+                        + Create Task
+                      </button>
+                    )}
 
                     <button
                       className="primary-btn"
@@ -629,11 +689,14 @@ function App() {
                   </div>
 
                   <TaskBoard
+                    key={currentUser.id}
                     editTask={editTask}
                     tasks={roomTasks}
                     moveTask={moveTask}
                     deleteTask={deleteTask}
                     getAssignment={getAssignment}
+                    headers={headers}
+                    isAdmin={isAdmin}
                   />
                 </>
               )}
@@ -647,15 +710,20 @@ function App() {
                       <p>Manage tasks stored in your database.</p>
                     </div>
 
-                    <button
-                      className="primary-btn"
-                      onClick={() => {
-                        setTaskError("");
-                        setShowTaskForm(true);
-                      }}
-                    >
-                      <Plus size={18} /> Create Task
-                    </button>
+                    {isAdmin && (
+                      <button
+                        className="primary-btn"
+                        onClick={() => {
+                          setShowClassForm(false);
+                          setClassError("");
+                          setTaskError("");
+                          setShowTaskForm(true);
+                        }}
+                        type="button"
+                      >
+                        <Plus size={18} /> Create Task
+                      </button>
+                    )}
                   </div>
 
                   <div className="search-box">
@@ -668,11 +736,14 @@ function App() {
                   </div>
 
                   <TaskBoard
+                    key={currentUser.id}
                     tasks={filteredTasks}
                     moveTask={moveTask}
                     deleteTask={deleteTask}
                     getAssignment={getAssignment}
                     editTask={editTask}
+                    headers={headers}
+                    isAdmin={isAdmin}
                   />
                 </>
               )}
@@ -834,17 +905,22 @@ function App() {
                       <p>Create and manage your classrooms.</p>
                     </div>
 
-                    <button
-                      className="primary-btn"
-                      onClick={() => {
-                        setClassError("");
-                        setClassName("");
-                        setShowClassForm(true);
-                      }}
-                    >
-                      <Plus size={18} />
-                      Create Class
-                    </button>
+                    {isAdmin && (
+                      <button
+                        className="primary-btn"
+                        onClick={() => {
+                          setShowTaskForm(false);
+                          setTaskError("");
+                          setClassError("");
+                          setClassName("");
+                          setShowClassForm(true);
+                        }}
+                        type="button"
+                      >
+                        <Plus size={18} />
+                        Create Class
+                      </button>
+                    )}
                   </div>
 
                   <div className="member-list">
@@ -869,19 +945,22 @@ function App() {
                           Select
                         </button>
 
-                        <button type="button" onClick={() => editClass(room)}>
-                          <Pencil size={16} />
-                          Edit
-                        </button>
-
-                        <button
-                          type="button"
-                          className="delete-task-btn"
-                          onClick={() => deleteClass(room)}
-                        >
-                          <Trash2 size={16} />
-                          Delete
-                        </button>
+                        {isAdmin && (
+                          <button type="button" onClick={() => editClass(room)}>
+                            <Pencil size={16} />
+                            Edit
+                          </button>
+                        )}
+                        {isAdmin && (
+                          <button
+                            type="button"
+                            className="delete-task-btn"
+                            onClick={() => deleteClass(room)}
+                          >
+                            <Trash2 size={16} />
+                            Delete
+                          </button>
+                        )}
                       </div>
                     ))}
 
@@ -900,7 +979,7 @@ function App() {
       </main>
 
       {/* CREATE CLASS MODAL */}
-      {showClassForm && (
+      {isAdmin && showClassForm && (
         <div className="modal-overlay">
           <div className="task-modal">
             <h2>Create New Class</h2>
@@ -941,7 +1020,7 @@ function App() {
       )}
 
       {/* CREATE TABLE MODAL */}
-      {showTableForm && (
+      {isAdmin && showTableForm && (
         <div className="modal-overlay">
           <div className="task-modal">
             <h2>Add Table</h2>
@@ -975,7 +1054,7 @@ function App() {
       )}
 
       {/* CREATE TASK MODAL */}
-      {showTaskForm && (
+      {isAdmin && showTaskForm && (
         <div
           className="modal-overlay"
           onMouseDown={(event) => {
@@ -1193,7 +1272,15 @@ function StatCard({ title, value, icon }) {
 }
 
 // KANBAN BOARD
-function TaskBoard({ tasks, moveTask, getAssignment, deleteTask, editTask }) {
+function TaskBoard({
+  tasks,
+  moveTask,
+  getAssignment,
+  deleteTask,
+  editTask,
+  headers,
+  isAdmin,
+}) {
   const [expandedTask, setExpandedTask] = useState(null);
   const [subtasks, setSubtasks] = useState({});
   const [newSubtask, setNewSubtask] = useState("");
@@ -1327,19 +1414,23 @@ function TaskBoard({ tasks, moveTask, getAssignment, deleteTask, editTask }) {
                   </select>
 
                   {/* EDIT TASK BUTTON */}
-                  <button type="button" onClick={() => editTask(task)}>
-                    Edit Task
-                  </button>
+                  {isAdmin && (
+                    <button type="button" onClick={() => editTask(task)}>
+                      Edit Task
+                    </button>
+                  )}
 
                   {/* DELETE TASK BUTTON */}
-                  <button
-                    type="button"
-                    className="delete-task-btn"
-                    onClick={() => deleteTask(task.id)}
-                  >
-                    <Trash2 size={16} />
-                    Delete Task
-                  </button>
+                  {isAdmin && (
+                    <button
+                      type="button"
+                      className="delete-task-btn"
+                      onClick={() => deleteTask(task.id)}
+                    >
+                      <Trash2 size={16} />
+                      Delete Task
+                    </button>
+                  )}
 
                   <button
                     type="button"
@@ -1388,22 +1479,24 @@ function TaskBoard({ tasks, moveTask, getAssignment, deleteTask, editTask }) {
                         <p className="empty-state">No subtasks added yet.</p>
                       )}
 
-                      <div className="subtask-input">
-                        <input
-                          type="text"
-                          placeholder="Enter subtask title"
-                          value={newSubtask}
-                          onChange={(e) => setNewSubtask(e.target.value)}
-                        />
+                      {isAdmin && (
+                        <div className="subtask-input">
+                          <input
+                            type="text"
+                            placeholder="Enter subtask title"
+                            value={newSubtask}
+                            onChange={(e) => setNewSubtask(e.target.value)}
+                          />
 
-                        <button
-                          type="button"
-                          disabled={subtaskLoading}
-                          onClick={() => addSubtask(task.id)}
-                        >
-                          {subtaskLoading ? "Adding..." : "Add"}
-                        </button>
-                      </div>
+                          <button
+                            type="button"
+                            disabled={subtaskLoading}
+                            onClick={() => addSubtask(task.id)}
+                          >
+                            {subtaskLoading ? "Adding..." : "Add"}
+                          </button>
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>
