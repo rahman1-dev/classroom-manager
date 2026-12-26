@@ -418,19 +418,19 @@ async fn seed_data(pool: &SqlitePool) -> Result<(), sqlx::Error> {
     .await?;
 
     // Regular seat user
-sqlx::query(
-    "
+    sqlx::query(
+        "
     INSERT INTO users (username, role, seat_id)
     VALUES ('rahman', 'user', ?)
     ON CONFLICT(username) DO UPDATE SET
         role = 'user',
         table_id = NULL,
         seat_id = excluded.seat_id
-    "
-)
-.bind(seat_a1)
-.execute(pool)
-.await?;
+    ",
+    )
+    .bind(seat_a1)
+    .execute(pool)
+    .await?;
 
     // Regular table user
     sqlx::query(
